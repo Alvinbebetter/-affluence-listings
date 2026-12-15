@@ -89,7 +89,7 @@ export const DEFAULTS = {
   ai_provider: 'gemini', ai_model: '', ai_key: '',
   auto_approve: '1',
   fb_per_day: '5', repost_gap_days: '14', min_photos: '3',
-  fb_autopost: '0', fb_times: '10:00,12:30,15:00,18:00,20:30',
+  fb_autopost: '0', fb_times: '08:00,10:00,12:30,16:00,20:00', fb_review: '0', fb_review_time: '07:30',
   fb_app_id: '', fb_app_secret: '', fb_page_id: '', fb_page_name: '', fb_page_token: '', fb_graph_version: 'v24.0',
   mp_per_day: '5',
   watched_groups: '[]',

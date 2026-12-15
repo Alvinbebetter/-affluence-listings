@@ -5,7 +5,7 @@ import { config } from './config.js';
 import { db, getSetting, setSetting, now } from './db.js';
 import { PUBLIC_WHERE } from './listings.js';
 import { postToPage, fbConnected, pollPageInbox } from './fb.js';
-import { pruneAlerts } from './notify.js';
+import { pruneAlerts, push } from './notify.js';
 import { drainQueue } from './pipeline.js';
 
 const log = (...a) => console.log(new Date().toISOString(), '[sched]', ...a);
@@ -82,10 +82,39 @@ export function marketplacePicks() {
   return picks;
 }
 
+// Review mode: the day's FB picks are chosen once in the morning and wait for one tap in the app.
+const getL = id => db.prepare('SELECT * FROM listings WHERE id=?').get(id);
+export function fbTodayPicks({ create = true } = {}) {
+  const day = today();
+  if (getSetting('fb_day') !== day) {
+    if (!create) return { picks: [], approved: [] };
+    const n = Math.max(1, Math.min(20, parseInt(getSetting('fb_per_day'), 10) || 5));
+    const picks = [];
+    for (let i = 0; i < n; i++) { const l = pickNext('fb', picks.map(p => p.id)); if (!l) break; picks.push(l); setSetting('last_fb_cat', l.category); }
+    setSetting('fb_day', day); setSetting('fb_picks', JSON.stringify(picks.map(p => p.id))); setSetting('fb_approved', '[]');
+  }
+  return { picks: JSON.parse(getSetting('fb_picks') || '[]').map(getL).filter(Boolean), approved: JSON.parse(getSetting('fb_approved') || '[]') };
+}
+export function setFbApproved(ids) { setSetting('fb_approved', JSON.stringify(ids.map(Number))); }
+export function swapFbPick(id) {
+  const { picks } = fbTodayPicks();
+  const rep = pickNext('fb', picks.map(p => p.id));
+  const ids = picks.map(p => p.id === Number(id) ? rep?.id : p.id).filter(Boolean);
+  setSetting('fb_picks', JSON.stringify(ids));
+  setFbApproved(JSON.parse(getSetting('fb_approved') || '[]').filter(x => x !== Number(id)));
+  return rep;
+}
+
 export async function postNextToFacebook({ auto = false } = {}) {
   const cap = parseInt(getSetting('fb_per_day'), 10) || 5;
   if (auto && postedToday('fb') >= cap) { log('daily cap reached', cap); return null; }
-  const l = pickNext('fb');
+  let l;
+  if (auto && getSetting('fb_review') === '1') {
+    const { picks, approved } = fbTodayPicks();
+    const dayStart = Math.floor(Date.parse(`${today()}T00:00:00+08:00`) / 1000);
+    l = picks.find(p => approved.includes(p.id) && !(p.last_fb_at >= dayStart) && p.status === 'available');
+    if (!l) { log('review mode: nothing approved left'); return null; }
+  } else l = pickNext('fb');
   if (!l) { log('nothing to post'); return null; }
   const id = await postToPage(l);
   setSetting('last_fb_cat', l.category);
@@ -99,6 +128,13 @@ export function startScheduler() {
   // Messenger inbox alerts every 2 minutes
   cron.schedule('*/2 * * * *', () => { if (fbConnected() && getSetting('alert_mode') !== 'off') pollPageInbox().catch(e => log('inbox', e.message)); });
   cron.schedule('17 4 * * *', () => pruneAlerts());
+  // Review mode: choose today's posts in the morning and ping the phone
+  cron.schedule('* * * * *', async () => {
+    if (getSetting('fb_review') !== '1' || getSetting('fb_autopost') !== '1') return;
+    if (hhmm() !== (getSetting('fb_review_time') || '07:30').padStart(5, '0') || getSetting('fb_day') === today()) return;
+    const { picks } = fbTodayPicks();
+    if (picks.length) await push(`今天 ${picks.length} 条 FB 帖子等你确认`, '按一下“全部同意”就会按时间发', '/admin/today').catch(() => {});
+  }, { timezone: process.env.TZ || 'Asia/Kuching' });
   // Facebook slots, checked each minute
   cron.schedule('* * * * *', async () => {
     if (getSetting('fb_autopost') !== '1' || !fbConnected()) return;

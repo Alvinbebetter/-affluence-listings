@@ -10,7 +10,7 @@ import { wa, requestPairing, logoutWhatsApp, refreshGroups } from './wa.js';
 import { queueStats, drainQueue } from './pipeline.js';
 import { importExport } from './import-export.js';
 import { oauthUrl, handleCallback, choosePage, fbConnected } from './fb.js';
-import { marketplacePicks, postNextToFacebook, postedToday, lookScore } from './scheduler.js';
+import { marketplacePicks, postNextToFacebook, postedToday, lookScore, fbTodayPicks, setFbApproved, swapFbPick } from './scheduler.js';
 import { aiConfigured, aiUsage } from './ai.js';
 import { vapidPublicKey, saveSubscription, push } from './notify.js';
 import { postToPage } from './fb.js';
@@ -202,6 +202,7 @@ app.get('/admin', (req, res) => {
       ${hints ? `<div><a href="/admin/hints">${hints} 条“已租/已卖”待确认是哪个房源</a></div>` : ''}
       ${stale ? `<div><a href="/admin/listings?f=stale">${stale} 个房源超过 ${config.staleDays} 天没更新，已暂停发布</a></div>` : ''}
       ${leadsDue ? `<div><a href="/admin/leads">${leadsDue} 个客户今天要跟进</a></div>` : ''}</div>` : ''}
+    ${getSetting('fb_review') === '1' && getSetting('fb_autopost') === '1' ? `<div class="box"><h3>今天 FB 帖子</h3><p>${(() => { const t = fbTodayPicks({ create: false }); return t.picks.length ? `${t.picks.length} 条已选，${t.approved.length} 条已同意。` : '早上会选好。'; })()} <a class="btn sm pri" href="/admin/today">去确认</a></p></div>` : ''}
     <div class="box"><h3>今天 Marketplace 发帖包</h3><p>${picks.length} 条已选好。<a class="btn sm pri" href="/admin/mp">开始发</a></p></div>
     <div class="box"><h3>Facebook 专页自动发</h3>
       <p>${fbConnected() ? `专页：${esc(getSetting('fb_page_name'))}` : '还没连接专页'} · 自动发：<b>${getSetting('fb_autopost') === '1' ? '开' : '关'}</b> · 今天 ${postedToday('fb')}/${esc(getSetting('fb_per_day') || '5')} 条 · 时间：${esc(getSetting('fb_times'))}</p>
@@ -421,6 +422,23 @@ app.post('/admin/leads/:id', (req, res) => {
   res.redirect('/admin/leads');
 });
 
+// ---------------- admin: today's FB picks (review mode) ----------------
+app.get('/admin/today', (req, res) => {
+  const { picks, approved } = fbTodayPicks();
+  res.send(A('今天 FB 帖子', req, `<p class="mute small">同意的会在 ${esc(getSetting('fb_times'))} 按顺序发。不喜欢哪条就换掉。</p>
+    ${picks.length ? `<form method="post" action="/admin/today/approve-all"><button class="btn pri full">全部同意</button></form>` : '<p class="mute">今天没有合格的房源可以发。</p>'}
+    ${picks.map(l => { const ph = listingPhotos(l.id)[0]; const ok = approved.includes(l.id);
+      return `<div class="box">${ph ? `<img src="/media/${esc(ph.thumb)}" style="width:100%;border-radius:8px" loading="lazy">` : ''}
+        <div class="row"><b style="flex:1">${esc(l.code)} ${esc(l.title)}</b>${ok ? '<span class="pill g">已同意</span>' : ''}</div>
+        <pre class="src">${esc(postText(l))}</pre>
+        <div class="row">${ok ? '' : `<form method="post" action="/admin/today/${l.id}/ok"><button class="btn sm">同意</button></form>`}
+        <form method="post" action="/admin/today/${l.id}/swap"><button class="btn sm">换一条</button></form>
+        <a class="btn sm" href="/admin/l/${esc(l.code)}">改内容</a></div></div>`; }).join('')}`));
+});
+app.post('/admin/today/approve-all', (req, res) => { setFbApproved(fbTodayPicks().picks.map(p => p.id)); res.redirect('/admin/today'); });
+app.post('/admin/today/:id/ok', (req, res) => { const a = fbTodayPicks().approved; setFbApproved([...new Set([...a, Number(req.params.id)])]); res.redirect('/admin/today'); });
+app.post('/admin/today/:id/swap', (req, res) => { swapFbPick(req.params.id); res.redirect('/admin/today'); });
+
 // ---------------- admin: push + alerts + post history ----------------
 app.post('/admin/push/subscribe', express.json({ limit: '20kb' }), (req, res) => {
   if (!req.body?.endpoint) return res.status(400).send('bad');
@@ -487,7 +505,7 @@ app.post('/admin/import', express.raw({ type: '*/*', limit: '1gb' }), async (req
 });
 
 // ---------------- admin: settings ----------------
-const SETTING_KEYS = ['agent_name', 'agent_mobile', 'ren_no', 'firm_name', 'firm_reg_no', 'firm_tel', 'site_title', 'ai_provider', 'ai_model', 'auto_approve', 'fb_times', 'mp_per_day', 'fb_per_day', 'repost_gap_days', 'min_photos', 'fb_app_id', 'fb_graph_version', 'alert_mode', 'ntfy_topic'];
+const SETTING_KEYS = ['agent_name', 'agent_mobile', 'ren_no', 'firm_name', 'firm_reg_no', 'firm_tel', 'site_title', 'ai_provider', 'ai_model', 'auto_approve', 'fb_times', 'fb_review', 'fb_review_time', 'mp_per_day', 'fb_per_day', 'repost_gap_days', 'min_photos', 'fb_app_id', 'fb_graph_version', 'alert_mode', 'ntfy_topic'];
 const SECRET_KEYS = ['ai_key', 'ai_key_backup', 'fb_app_secret'];
 app.get('/admin/settings', async (req, res) => {
   if (wa.state === 'open' && !wa.groups.length) await refreshGroups().catch(() => {});
@@ -508,7 +526,9 @@ app.get('/admin/settings', async (req, res) => {
     <div class="box" id="alerts"><h3>客户消息提醒（只提醒，不会自动回复）</h3>
       <label>提醒哪些</label><select name="alert_mode"><option value="property" ${getSetting('alert_mode') !== 'all' && getSetting('alert_mode') !== 'off' ? 'selected' : ''}>只提醒跟房子有关的</option><option value="all" ${getSetting('alert_mode') === 'all' ? 'selected' : ''}>所有私人消息</option><option value="off" ${getSetting('alert_mode') === 'off' ? 'selected' : ''}>关掉</option></select>
       ${inp('ntfy_topic', '（可选）ntfy 频道名，装 ntfy App 也能收到', '')}</div>
-    <div class="box"><h3>发帖</h3>${inp('fb_per_day', 'FB 专页每天最多几条')}${inp('fb_times', 'FB 专页发的时间（逗号分开，到上限就停）')}${inp('mp_per_day', 'Marketplace 每天挑几条')}
+    <div class="box"><h3>发帖</h3>${inp('fb_per_day', 'FB 专页每天最多几条')}
+      <label>发之前要我确认？</label><select name="fb_review"><option value="0" ${getSetting('fb_review') !== '1' ? 'selected' : ''}>不用，自动发</option><option value="1" ${getSetting('fb_review') === '1' ? 'selected' : ''}>要，每天早上让我按一下</option></select>
+      ${inp('fb_review_time', '几点通知我确认', '07:30')}${inp('fb_times', 'FB 专页发的时间（逗号分开，到上限就停）')}${inp('mp_per_day', 'Marketplace 每天挑几条')}
       ${inp('repost_gap_days', '同一个房源隔几天才能再发')}${inp('min_photos', '至少几张清楚的照片才发')}
       <p class="small mute">只挑还没租/卖、照片够、价钱地点齐全的；没发过的先发，再按好看程度，再轮到最久没发的。网站照样显示全部。</p></div>
     <div class="box" id="fb"><h3>Facebook 专页</h3>

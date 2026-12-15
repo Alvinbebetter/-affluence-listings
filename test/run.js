@@ -134,6 +134,13 @@ db.prepare('UPDATE listings SET last_fb_at=? WHERE id=?').run(Math.floor(Date.no
 assert.equal(pickNext('fb')?.code, viv.code, 'recycled after 14 days');
 setSetting('min_photos', '3'); assert.equal(pickNext('fb'), null, 'too few photos -> not posted');
 db.prepare('UPDATE listings SET last_fb_at=NULL').run();
+// review mode: today's picks wait for approval; nothing posts until approved
+{ const { fbTodayPicks, setFbApproved, postNextToFacebook } = await import('../src/scheduler.js');
+  setSetting('min_photos', '2'); setSetting('fb_review', '1'); setSetting('fb_day', '');
+  const t = fbTodayPicks(); assert.equal(t.picks[0]?.code, viv.code, 'review: picks chosen'); assert.equal(t.approved.length, 0);
+  assert.equal(await postNextToFacebook({ auto: true }), null, 'review: nothing posts before approval');
+  setFbApproved([viv.id]); assert.deepEqual(fbTodayPicks().approved, [viv.id], 'review: approved stored');
+  setSetting('fb_review', '0'); setSetting('min_photos', '3'); }
 
 // ---- 2d. repost merge, status matching without quoting, reopen after repost
 const { addMessage, closeAllOpen } = await import('../src/pipeline.js');
@@ -183,7 +190,7 @@ assert.ok(go.headers.get('location').startsWith('https://wa.me/60123456789'), 'w
 assert.equal((await fetch(`${base}/admin`, { redirect: 'manual' })).status, 302, 'admin locked');
 const login = await fetch(`${base}/admin/login`, { method: 'POST', body: 'p=test-pass-123', headers: { 'content-type': 'application/x-www-form-urlencoded' }, redirect: 'manual' });
 const cookie = login.headers.get('set-cookie').split(';')[0];
-for (const p of ['/admin', '/admin/listings', `/admin/l/${viv.code}`, '/admin/mp', '/admin/hints', '/admin/leads', '/admin/settings', '/admin/import', '/admin/alerts', '/admin/posts']) {
+for (const p of ['/admin', '/admin/listings', `/admin/l/${viv.code}`, '/admin/mp', '/admin/hints', '/admin/leads', '/admin/settings', '/admin/import', '/admin/alerts', '/admin/posts', '/admin/today']) {
   const rr = await fetch(base + p, { headers: { cookie } });
   assert.equal(rr.status, 200, p);
 }
