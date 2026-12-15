@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-shot installer for Ubuntu 22.04/24.04 (Oracle Cloud Always Free, or any VPS).
+# One-shot installer for Ubuntu 22.04/24.04 (Azure for Students B1s / B2ats v2, Oracle Always Free, or any VPS).
 # Usage (as root, e.g. from cloud-init):
 #   curl -fsSL https://raw.githubusercontent.com/Alvinbebetter/-affluence-listings/main/deploy/install.sh | ADMIN_PASSWORD='choose-one' REPO=https://github.com/Alvinbebetter/-affluence-listings.git bash
 # Or from an unpacked copy of the code:  sudo ADMIN_PASSWORD='...' bash deploy/install.sh
@@ -8,6 +8,11 @@ export DEBIAN_FRONTEND=noninteractive
 APP_DIR=/opt/affluence
 : "${ADMIN_PASSWORD:?set ADMIN_PASSWORD}"
 
+# Small machines (1 GB RAM, e.g. Azure B1s): add 2 GB swap so builds and WhatsApp sync don't run out of memory
+if [ "$(awk '/MemTotal/{print $2}' /proc/meminfo)" -lt 3000000 ] && ! swapon --show | grep -q .; then
+  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  sysctl -w vm.swappiness=20 >/dev/null || true
+fi
 apt-get update -y
 apt-get install -y curl ca-certificates gnupg git build-essential debian-keyring debian-archive-keyring apt-transport-https iptables-persistent || \
   apt-get install -y curl ca-certificates gnupg git build-essential
@@ -27,7 +32,7 @@ fi
 
 # Oracle's Ubuntu images reject 80/443 in iptables by default
 for p in 80 443; do
-  iptables -C INPUT -p tcp --dport $p -j ACCEPT 2>/dev/null || iptables -I INPUT 5 -p tcp --dport $p -m state --state NEW -j ACCEPT
+  iptables -C INPUT -p tcp --dport $p -j ACCEPT 2>/dev/null || { iptables -I INPUT 5 -p tcp --dport $p -m state --state NEW -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p tcp --dport $p -j ACCEPT; } || true
 done
 command -v netfilter-persistent >/dev/null && netfilter-persistent save || true
 

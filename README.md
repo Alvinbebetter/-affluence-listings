@@ -21,9 +21,16 @@
 
 ## 一次性设置（全程用 iPhone，不用电脑）
 
-费用：0。Oracle 注册要验证一张信用卡（只验证，不扣钱，选“Always Free”资源就不会收费）。
+费用：0。两种免费服务器，选一种：
 
-1. **Oracle 免费服务器**（约 20 分钟）
+1. **A. Azure for Students（不用卡，推荐学生）**（约 20 分钟）
+   - Safari 打开 azure.microsoft.com/free/students › Start free › 用**学校邮箱**验证学生身份。送 USD 100，12 个月，每年可续。没绑卡，所以永远不会扣钱，额度用完只会停机。
+   - 登录 portal.azure.com › 搜 “Free services” › 选 Linux Virtual Machine › Create。
+   - Region 选 **Southeast Asia**；Image 选 Ubuntu Server 24.04；Size 选 **B2ats v2**（没有就 B1s，都标 free）；Authentication 选 Password，自己设一个。
+   - Inbound ports 勾 **HTTP (80)、HTTPS (443)**。Disks 选 Standard SSD，大小留默认。
+   - Advanced › Custom data 贴上我给你的那段（含你的管理密码）。Review + create › Create。
+   - 建好后记下 Public IP，约 10 分钟后打开下面第 2 步的网址。
+1. **B. Oracle 免费服务器**（要验证一张信用卡，只验证不扣钱）（约 20 分钟）
    - Safari 打开 oracle.com/cloud/free → 注册，Home Region 选 **Singapore**（以后不能改）。
    - 登录后 › Create a VM instance：Image 选 Ubuntu 24.04；Shape 选 Ampere **VM.Standard.A1.Flex**，2 OCPU / 12 GB（标着 Always Free）。
    - 展开 Advanced options › Management › 选“Paste cloud-init script”，贴上我给你的那段（含你的管理密码）。按 Create。
