@@ -5,6 +5,9 @@
 # Or from an unpacked copy of the code:  sudo ADMIN_PASSWORD='...' bash deploy/install.sh
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
+# Azure "Run command" and cloud-init run as root without HOME; npm needs it
+export HOME="${HOME:-/root}"
+export npm_config_cache=/root/.npm
 APP_DIR=/opt/affluence
 : "${ADMIN_PASSWORD:?set ADMIN_PASSWORD}"
 
@@ -47,6 +50,9 @@ cd "$APP_DIR/app"
 npm ci --omit=dev --no-audit --no-fund
 mkdir -p "$APP_DIR/data"
 
+MEM_KB=$(awk '/MemTotal/{print $2}' /proc/meminfo)
+if [ "$MEM_KB" -lt 3000000 ]; then MEM_MAX=650M; else MEM_MAX=900M; fi
+
 # Address: own domain if DOMAIN is set, otherwise <ip>.sslip.io (free, works with HTTPS)
 if [ -z "${DOMAIN:-}" ]; then
   IP=$(curl -fsS https://api.ipify.org)
@@ -77,7 +83,7 @@ Environment=TZ=Asia/Kuching
 ExecStart=/usr/bin/node src/index.js
 Restart=always
 RestartSec=5
-MemoryMax=900M
+MemoryMax=$MEM_MAX
 [Install]
 WantedBy=multi-user.target
 UNIT
